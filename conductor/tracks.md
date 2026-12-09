@@ -8,3 +8,5 @@ This file tracks all major tracks for the project.
 
 ## Backlog
 
+
+- Admin catalogue catch-up (gluon ADM-12..16): port the behaviour in catalog-service's `contract-deltas.md` for tracks `catalog-copy-media_20261209`, `seed-copy-media_20261209`, `catalog-retire_20261209`, `catalog-operator-token_20261209` — copy/media fields, unique SKU 409, write invalidation, `status` + list filter, operator token 401 on writes, CORS allowing `Authorization` (gshop's product add, ADM-17, fails preflight against gluon-local until then)
