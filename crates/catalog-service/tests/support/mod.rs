@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use catalog_service::config::{PORT_VARIABLE, PostgresConfig};
 use catalog_service::db;
-use catalog_service::domain::{Catalog, CatalogDetails, CatalogId, NewCatalog, Page};
+use catalog_service::domain::{
+    Catalog, CatalogId, CatalogStatus, CatalogUpdate, NewCatalog, Page, Search, StatusFilter,
+};
 use catalog_service::store::{Catalogs, PgCatalogs, StoreError};
 use serde_json::Value;
 use telemetry::logging::Logger;
@@ -114,6 +116,15 @@ impl Memory {
 impl Catalogs for Memory {
     async fn create(&self, id: CatalogId, new: &NewCatalog) -> Result<Catalog, StoreError> {
         self.fail()?;
+        if self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|row| row.sku == new.sku)
+        {
+            return Err(StoreError::SkuTaken(new.sku.clone()));
+        }
         let now = self.now();
         let entry = Catalog {
             id,
@@ -121,6 +132,9 @@ impl Catalogs for Memory {
             description: new.details.description.clone(),
             price_cents: new.details.price_cents,
             sku: new.sku.clone(),
+            long_description: new.details.long_description.clone(),
+            image: new.details.image.clone(),
+            status: CatalogStatus::Active,
             created_at: now,
             updated_at: now,
         };
@@ -142,15 +156,19 @@ impl Catalogs for Memory {
     async fn update(
         &self,
         id: CatalogId,
-        details: &CatalogDetails,
+        update: &CatalogUpdate,
     ) -> Result<Option<Catalog>, StoreError> {
         self.fail()?;
         let now = self.now();
+        let details = &update.details;
         let mut rows = self.rows.lock().unwrap();
         Ok(rows.iter_mut().find(|row| row.id == id).map(|row| {
             row.name.clone_from(&details.name);
             row.description.clone_from(&details.description);
             row.price_cents = details.price_cents;
+            row.long_description.clone_from(&details.long_description);
+            row.image.clone_from(&details.image);
+            row.status = update.status.unwrap_or(row.status);
             row.updated_at = now;
             row.clone()
         }))
@@ -164,9 +182,22 @@ impl Catalogs for Memory {
         Ok(rows.len() < before)
     }
 
-    async fn list(&self, page: Page) -> Result<(Vec<Catalog>, i64), StoreError> {
+    async fn list(
+        &self,
+        filter: StatusFilter,
+        search: Option<&Search>,
+        page: Page,
+    ) -> Result<(Vec<Catalog>, i64), StoreError> {
         self.fail()?;
-        let mut rows = self.rows.lock().unwrap().clone();
+        let mut rows: Vec<Catalog> = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|row| filter.status().is_none_or(|status| row.status == status))
+            .filter(|row| search.is_none_or(|search| search.matches(&row.name, &row.sku)))
+            .cloned()
+            .collect();
         rows.sort_by_key(|row| std::cmp::Reverse((row.created_at, row.id.uuid())));
         let total = i64::try_from(rows.len()).unwrap();
         let skip = usize::try_from(page.offset).unwrap();

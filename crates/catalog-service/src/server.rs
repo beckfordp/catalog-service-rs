@@ -19,6 +19,7 @@ use telemetry::logging::Logger;
 use tokio::net::TcpListener;
 
 use crate::cache::ListCache;
+use crate::domain::OperatorAuth;
 use crate::store::Catalogs;
 use crate::{docs, routes};
 
@@ -34,6 +35,8 @@ pub struct AppState<S> {
     pub cache: ListCache,
     /// The service's JSON log.
     pub logger: Logger,
+    /// The dev operator token writes need.
+    pub auth: OperatorAuth,
 }
 
 /// Ready when Postgres answers a ping within 2 s; Redis is not checked.
@@ -44,9 +47,13 @@ impl<S: Catalogs> Readiness for AppState<S> {
 }
 
 /// The service: its routes behind the Scala services' edge, CORS outermost,
-/// exposing `X-Total-Count` (`Cors.scala`).
+/// allowing `Authorization` (the operator token, ADM-16) and exposing
+/// `X-Total-Count` (`Cors.scala`).
 pub fn app<S: Catalogs>(state: AppState<S>) -> Router {
-    edge(routes(state), CorsPolicy::exposing("X-Total-Count"))
+    edge(
+        routes(state),
+        CorsPolicy::exposing("X-Total-Count").allowing(&["Content-Type", "Authorization"]),
+    )
 }
 
 /// The catalogs routes, health and the docs; tapir's 405 for a known path with

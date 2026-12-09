@@ -32,6 +32,8 @@ fn defaults() {
             },
             redis_uri: "redis://localhost:6379".to_owned(),
             list_ttl: Duration::from_mins(1),
+            operator_token: "dev-operator-token".to_owned(),
+            operator_id: "dev-operator".to_owned(),
             tracing: TracingConfig {
                 otlp_endpoint: None,
                 sampling_ratio: 1.0,
@@ -53,6 +55,8 @@ fn every_variable_overrides_its_default() {
         ("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:19092"),
         ("REDIS_URI", "redis://127.0.0.1:16379"),
         ("CATALOG_LIST_CACHE_TTL_SECONDS", "5"),
+        ("OPERATOR_TOKEN", "t0k3n"),
+        ("OPERATOR_ID", "ops"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"),
         ("OTEL_TRACES_SAMPLER_ARG", "0.25"),
     ]))
@@ -62,6 +66,10 @@ fn every_variable_overrides_its_default() {
     assert_eq!(config.postgres.port, 15432);
     assert_eq!(config.redis_uri, "redis://127.0.0.1:16379");
     assert_eq!(config.list_ttl, Duration::from_secs(5));
+    assert_eq!(
+        (config.operator_token.as_str(), config.operator_id.as_str()),
+        ("t0k3n", "ops")
+    );
     assert_eq!(config.tracing.sampling_ratio, 0.25);
 }
 

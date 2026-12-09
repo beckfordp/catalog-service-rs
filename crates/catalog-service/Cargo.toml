@@ -17,6 +17,7 @@ redis-cache = { path = "../../../../lib/gluon-rs/crates/redis-cache" }
 service-basics = { path = "../../../../lib/gluon-rs/crates/service-basics" }
 telemetry = { path = "../../../../lib/gluon-rs/crates/telemetry" }
 axum = "0.8"
+redis = { version = "1", default-features = false, features = ["tokio-comp"] }
 schemars = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -30,6 +30,11 @@ pub struct Config {
     pub redis_uri: String,
     /// `CATALOG_LIST_CACHE_TTL_SECONDS`: how long a cached list page stands.
     pub list_ttl: Duration,
+    /// `OPERATOR_TOKEN`: the dev operator token writes need (ADR 0024, ADM-16);
+    /// blank refuses every write.
+    pub operator_token: String,
+    /// `OPERATOR_ID`: the operator a valid token stands for.
+    pub operator_id: String,
     /// `OTEL_*`.
     pub tracing: TracingConfig,
 }
@@ -66,6 +71,8 @@ pub fn from_env<S: BuildHasher>(env: &HashMap<String, String, S>) -> Result<Conf
         postgres,
         redis_uri: text("REDIS_URI", "redis://localhost:6379"),
         list_ttl: Duration::from_secs(list_ttl),
+        operator_token: text("OPERATOR_TOKEN", "dev-operator-token"),
+        operator_id: text("OPERATOR_ID", "dev-operator"),
         tracing,
     })
 }

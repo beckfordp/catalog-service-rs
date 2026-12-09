@@ -5,6 +5,7 @@
 
 use catalog_service::cache::{self, ListCache};
 use catalog_service::config::{self, Config};
+use catalog_service::domain::OperatorAuth;
 use catalog_service::server::AppState;
 use catalog_service::store::PgCatalogs;
 use catalog_service::{db, server};
@@ -83,6 +84,7 @@ async fn serve(config: &Config, tracer: SdkTracer) -> ExitCode {
         store: PgCatalogs::new(pool),
         cache: ListCache::new(cache, config.list_ttl),
         logger: logger.clone(),
+        auth: OperatorAuth::new(&config.operator_token, &config.operator_id),
     };
     // No spans of its own: kept alive for the provider's lifetime.
     let _tracer = tracer;
