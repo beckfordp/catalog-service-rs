@@ -3,13 +3,16 @@
 Spec: [spec.md](./spec.md).
 
 ## Phase 1: Schema, domain, store
-- [ ] Task 1.1: migrations 2–4 (Scala V2–V4 verbatim)
-- [ ] Task 1.2: domain — image pair, status/filter, search, operator auth; unit tests
-- [ ] Task 1.3: store — new columns, 409 on unique `sku`, status on update, filtered/searched list; store tests
+- [x] Task 1.1: migrations 2–4 (Scala V2–V4 verbatim) `76a0b96`
+- [x] Task 1.2: domain — image pair, status/filter, search, operator auth; unit tests `76a0b96`
+- [x] Task 1.3: store — new columns, 409 on unique `sku`, status on update, filtered/searched list; store tests `76a0b96`
 
 ## Phase 2: HTTP
-- [ ] Task 2.1: config `OPERATOR_TOKEN`/`OPERATOR_ID`; token gate on writes; CORS `Authorization`
-- [ ] Task 2.2: routes — copy/media DTOs, summaries, 409, status, `q`; route tests
-- [ ] Task 2.3: generation-keyed cache + invalidation on write; tests
-- [ ] Task 2.4: docs to the Scala document
-- [ ] Task: Conductor - User Manual Verification 'Phase 2' (Protocol in workflow.md): ci.sh green; catalog functional + docs groups `--expect-green`
+- [x] Task 2.1: config `OPERATOR_TOKEN`/`OPERATOR_ID`; token gate on writes; CORS `Authorization` `76a0b96`
+- [x] Task 2.2: routes — copy/media DTOs, summaries, 409, status, `q`; route tests `76a0b96`
+- [x] Task 2.3: generation-keyed cache + invalidation on write; tests `76a0b96`
+- [x] Task 2.4: docs to the Scala document `76a0b96`
+- [x] Task: Conductor - User Manual Verification 'Phase 2' (Protocol in workflow.md): ci.sh green (lines 96.6%; audit needed `8b76b88`); catalog functional 37/37 + docs 3/3 `--expect-green` PASS
+
+
+Also: gluon-rs `b6cac81` (`Operation::header_parameter`, for the documented `Authorization` header).
