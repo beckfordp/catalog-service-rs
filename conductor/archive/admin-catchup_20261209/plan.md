@@ -16,3 +16,11 @@ Spec: [spec.md](./spec.md).
 
 
 Also: gluon-rs `b6cac81` (`Operation::header_parameter`, for the documented `Authorization` header).
+
+## Archive (2026-12-09)
+
+Reviewed: no High/Medium. Lows kept: search rule in SQL and in `Search::matches` (as Scala's
+`CatalogSearch`; the in-memory store's); `X-Total-Count` undocumented (builder has no response
+headers; pre-existing); `OperatorAuth` now copied in three ports (inventory, payment, catalog) —
+a gluon-rs `service-basics` candidate. No track script: tests/contract's catalog groups are the
+acceptance test (`--expect-green` 37/37, 3/3).
