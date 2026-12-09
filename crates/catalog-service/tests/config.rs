@@ -22,6 +22,7 @@ fn defaults() {
         from_env(&HashMap::new()).unwrap(),
         Config {
             port: 8080,
+            metrics_port: 9090,
             service_name: "catalog-service".to_owned(),
             postgres: PostgresConfig {
                 host: "localhost".to_owned(),
@@ -46,6 +47,7 @@ fn defaults() {
 fn every_variable_overrides_its_default() {
     let config = from_env(&env(&[
         ("CATALOG_SERVICE_PORT", "18080"),
+        ("CATALOG_SERVICE_METRICS_PORT", "19090"),
         ("CATALOG_SERVICE_NAME", "catalog-service-rs"),
         ("POSTGRES_HOST", "127.0.0.1"),
         ("POSTGRES_PORT", "15432"),
@@ -62,6 +64,7 @@ fn every_variable_overrides_its_default() {
     ]))
     .unwrap();
     assert_eq!(config.port, 18080);
+    assert_eq!(config.metrics_port, 19090);
     assert_eq!(config.service_name, "catalog-service-rs");
     assert_eq!(config.postgres.port, 15432);
     assert_eq!(config.redis_uri, "redis://127.0.0.1:16379");

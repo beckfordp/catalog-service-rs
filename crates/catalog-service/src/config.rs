@@ -17,11 +17,16 @@ use telemetry::config::tracing_from_env;
 /// The HTTP port's variable.
 pub const PORT_VARIABLE: &str = "CATALOG_SERVICE_PORT";
 
+/// The metrics port\'s variable (the scrape, `/metrics`).
+pub const METRICS_PORT_VARIABLE: &str = "CATALOG_SERVICE_METRICS_PORT";
+
 /// Everything the service reads from its environment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// `CATALOG_SERVICE_PORT`: the HTTP API.
     pub port: u16,
+    /// Where `/metrics` is served (default 9090).
+    pub metrics_port: u16,
     /// `CATALOG_SERVICE_NAME`: `service.name` on spans, the logger name.
     pub service_name: String,
     /// `POSTGRES_*`.
@@ -47,6 +52,7 @@ pub fn from_env<S: BuildHasher>(env: &HashMap<String, String, S>) -> Result<Conf
     let mut problems = Vec::new();
     let text = |name: &str, default: &str| env.get(name).map_or(default, String::as_str).to_owned();
     let http_port = port(env, PORT_VARIABLE, 8080, &mut problems);
+    let metrics_port = port(env, METRICS_PORT_VARIABLE, 9090, &mut problems);
     let postgres = postgres(env, "catalog", &mut problems);
     let tracing = tracing_from_env(env, &mut problems);
     let list_ttl = match env
@@ -67,6 +73,7 @@ pub fn from_env<S: BuildHasher>(env: &HashMap<String, String, S>) -> Result<Conf
     }
     Ok(Config {
         port: http_port,
+        metrics_port,
         service_name: text("CATALOG_SERVICE_NAME", "catalog-service"),
         postgres,
         redis_uri: text("REDIS_URI", "redis://localhost:6379"),

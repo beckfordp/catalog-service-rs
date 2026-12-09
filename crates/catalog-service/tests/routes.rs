@@ -25,17 +25,24 @@ use serde_json::{Value, json};
 use service_testing::Redis;
 use support::Memory;
 use telemetry::logging::Logger;
+use telemetry::metrics::Metrics;
+use telemetry::tracing::Tracing;
 use tower::ServiceExt;
 
 const MISSING: &str = "/catalogs/00000000-0000-4000-8000-000000000000";
 
 fn service(store: Memory, redis_url: &str) -> Router {
     let cache = Arc::new(Cache::new(redis_url, Duration::from_millis(500)).unwrap());
+    let metrics = Metrics::new("catalog-service-test");
     app(AppState {
         store,
-        cache: ListCache::new(cache, Duration::from_mins(1)),
+        cache: ListCache::new(cache, Duration::from_mins(1), &metrics),
         logger: Logger::stdout("catalog-service-test"),
         auth: OperatorAuth::new(TOKEN, "dev-operator"),
+        metrics,
+        tracer: Tracing::new("catalog-service-test", None, 1.0)
+            .expect("tracing")
+            .tracer(),
     })
 }
 

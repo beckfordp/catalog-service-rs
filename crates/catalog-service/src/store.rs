@@ -11,6 +11,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use sqlx::PgPool;
+use sqlx::pool::PoolConnection;
+use telemetry::metrics::{DbMetrics, Held, Metrics};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -74,13 +76,22 @@ pub trait Catalogs: Clone + Send + Sync + 'static {
 #[derive(Debug, Clone)]
 pub struct PgCatalogs {
     pool: PgPool,
+    db: DbMetrics,
 }
 
 impl PgCatalogs {
     /// Over `pool`, migrated.
     #[must_use]
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, metrics: &Metrics) -> Self {
+        Self {
+            pool,
+            db: DbMetrics::new(metrics, "postgresql", "catalog"),
+        }
+    }
+
+    /// A pooled connection, metered (`db.client.connection.*`, pool `catalog`).
+    async fn connection(&self) -> Result<Held<PoolConnection<sqlx::Postgres>>, sqlx::Error> {
+        self.db.acquire(self.pool.acquire()).await
     }
 }
 
@@ -154,31 +165,41 @@ impl Catalogs for PgCatalogs {
     async fn create(&self, id: CatalogId, new: &NewCatalog) -> Result<Catalog, StoreError> {
         let details = &new.details;
         let image = details.image.as_ref();
-        let row: Row = sqlx::query_as(&format!(
+        let sql = format!(
             r#"INSERT INTO "catalog"
                  (id, name, description, price_cents, sku, long_description, image_url, image_alt)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {COLUMNS}"#
-        ))
-        .bind(id.uuid())
-        .bind(&details.name)
-        .bind(&details.description)
-        .bind(details.price_cents)
-        .bind(&new.sku)
-        .bind(details.long_description.as_deref())
-        .bind(image.map(|i| i.url.as_str()))
-        .bind(image.map(|i| i.alt.as_str()))
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|error| sku_taken(error, &new.sku))?;
+        );
+        let query = sqlx::query_as(&sql)
+            .bind(id.uuid())
+            .bind(&details.name)
+            .bind(&details.description)
+            .bind(details.price_cents)
+            .bind(&new.sku)
+            .bind(details.long_description.as_deref())
+            .bind(image.map(|i| i.url.as_str()))
+            .bind(image.map(|i| i.alt.as_str()));
+        let mut connection = self.connection().await?;
+        let row: Row = self
+            .db
+            .timed("insert", error_type, query.fetch_one(&mut **connection))
+            .await
+            .map_err(|error| sku_taken(error, &new.sku))?;
         entry(row)
     }
 
     async fn get(&self, id: CatalogId) -> Result<Option<Catalog>, StoreError> {
-        let row: Option<Row> =
-            sqlx::query_as(&format!(r#"SELECT {COLUMNS} FROM "catalog" WHERE id = $1"#))
-                .bind(id.uuid())
-                .fetch_optional(&self.pool)
-                .await?;
+        let sql = format!(r#"SELECT {COLUMNS} FROM "catalog" WHERE id = $1"#);
+        let query = sqlx::query_as(&sql).bind(id.uuid());
+        let mut connection = self.connection().await?;
+        let row: Option<Row> = self
+            .db
+            .timed(
+                "select",
+                error_type,
+                query.fetch_optional(&mut **connection),
+            )
+            .await?;
         row.map(entry).transpose()
     }
 
@@ -189,29 +210,39 @@ impl Catalogs for PgCatalogs {
     ) -> Result<Option<Catalog>, StoreError> {
         let details = &update.details;
         let image = details.image.as_ref();
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let sql = format!(
             r#"UPDATE "catalog" SET name = $1, description = $2, price_cents = $3,
                  long_description = $4, image_url = $5, image_alt = $6,
                  status = COALESCE($7, status), updated_at = now()
                WHERE id = $8 RETURNING {COLUMNS}"#
-        ))
-        .bind(&details.name)
-        .bind(&details.description)
-        .bind(details.price_cents)
-        .bind(details.long_description.as_deref())
-        .bind(image.map(|i| i.url.as_str()))
-        .bind(image.map(|i| i.alt.as_str()))
-        .bind(update.status.map(CatalogStatus::as_str))
-        .bind(id.uuid())
-        .fetch_optional(&self.pool)
-        .await?;
+        );
+        let query = sqlx::query_as(&sql)
+            .bind(&details.name)
+            .bind(&details.description)
+            .bind(details.price_cents)
+            .bind(details.long_description.as_deref())
+            .bind(image.map(|i| i.url.as_str()))
+            .bind(image.map(|i| i.alt.as_str()))
+            .bind(update.status.map(CatalogStatus::as_str))
+            .bind(id.uuid());
+        let mut connection = self.connection().await?;
+        let row: Option<Row> = self
+            .db
+            .timed(
+                "update",
+                error_type,
+                query.fetch_optional(&mut **connection),
+            )
+            .await?;
         row.map(entry).transpose()
     }
 
     async fn delete(&self, id: CatalogId) -> Result<bool, StoreError> {
-        let done = sqlx::query(r#"DELETE FROM "catalog" WHERE id = $1"#)
-            .bind(id.uuid())
-            .execute(&self.pool)
+        let query = sqlx::query(r#"DELETE FROM "catalog" WHERE id = $1"#).bind(id.uuid());
+        let mut connection = self.connection().await?;
+        let done = self
+            .db
+            .timed("delete", error_type, query.execute(&mut **connection))
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -224,23 +255,27 @@ impl Catalogs for PgCatalogs {
     ) -> Result<(Vec<Catalog>, i64), StoreError> {
         let status = filter.status().map(CatalogStatus::as_str);
         let pattern = search.map(Search::like_pattern);
-        let rows: Vec<PageRow> = sqlx::query_as(&format!(
+        let sql = format!(
             r#"SELECT {COLUMNS}, count(*) OVER() AS total_count FROM "catalog" WHERE {FILTER}
                    ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"#
-        ))
-        .bind(status)
-        .bind(pattern.as_deref())
-        .bind(page.limit)
-        .bind(page.offset)
-        .fetch_all(&self.pool)
-        .await?;
+        );
+        let query = sqlx::query_as(&sql)
+            .bind(status)
+            .bind(pattern.as_deref())
+            .bind(page.limit)
+            .bind(page.offset);
+        let mut connection = self.connection().await?;
+        let rows: Vec<PageRow> = self
+            .db
+            .timed("list", error_type, query.fetch_all(&mut **connection))
+            .await?;
         let Some(total) = rows.first().map(|row| row.total_count) else {
-            let (total,): (i64,) =
-                sqlx::query_as(&format!(r#"SELECT count(*) FROM "catalog" WHERE {FILTER}"#))
-                    .bind(status)
-                    .bind(pattern.as_deref())
-                    .fetch_one(&self.pool)
-                    .await?;
+            let sql = format!(r#"SELECT count(*) FROM "catalog" WHERE {FILTER}"#);
+            let query = sqlx::query_as(&sql).bind(status).bind(pattern.as_deref());
+            let (total,): (i64,) = self
+                .db
+                .timed("count", error_type, query.fetch_one(&mut **connection))
+                .await?;
             return Ok((Vec::new(), total));
         };
         let entries = rows
@@ -251,8 +286,22 @@ impl Catalogs for PgCatalogs {
     }
 
     async fn ping(&self, within: Duration) -> bool {
-        service_basics::postgres::ping(&self.pool, within)
+        self.db
+            .timed("ping", |_| "unavailable", async {
+                service_basics::postgres::ping(&self.pool, within).await
+            })
             .await
             .is_ok()
+    }
+}
+
+/// A failed query's `error.type`: what the database refused, else the driver's
+/// kind (the Scala stores record the exception class).
+fn error_type(error: &sqlx::Error) -> &'static str {
+    match error {
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::Io(_) => "io",
+        _ => "driver",
     }
 }

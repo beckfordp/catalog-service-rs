@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use redis_cache::Cache;
 use serde::{Deserialize, Serialize};
+use telemetry::metrics::{Counter, Metrics};
 
 use crate::domain::{Page, StatusFilter};
 use crate::routes::CatalogSummaryResponse;
@@ -62,13 +63,20 @@ pub enum Lookup {
 pub struct ListCache {
     redis: Arc<Cache>,
     ttl: Duration,
+    requests: Counter,
 }
 
 impl ListCache {
-    /// Over `redis`, each page standing for `ttl`.
+    /// Over `redis`, each page standing for `ttl`; each read counted as
+    /// `catalog.cache.requests` by `result` (`hit`, `miss`, `error`; the Scala
+    /// `CatalogListCache`, read by gluon's checkout dashboard).
     #[must_use]
-    pub fn new(redis: Arc<Cache>, ttl: Duration) -> Self {
-        Self { redis, ttl }
+    pub fn new(redis: Arc<Cache>, ttl: Duration, metrics: &Metrics) -> Self {
+        Self {
+            redis,
+            ttl,
+            requests: metrics.counter("catalog.cache.requests"),
+        }
     }
 
     /// The current generation: missing is 0.
@@ -84,6 +92,17 @@ impl ListCache {
 
     /// The cached page under the current generation.
     pub async fn get(&self, filter: StatusFilter, page: Page) -> Lookup {
+        let lookup = self.lookup(filter, page).await;
+        let result = match lookup {
+            Lookup::Hit(_) => "hit",
+            Lookup::Miss(_) => "miss",
+            Lookup::Unavailable(_) => "error",
+        };
+        self.requests.add(1, &[("result", result)]);
+        lookup
+    }
+
+    async fn lookup(&self, filter: StatusFilter, page: Page) -> Lookup {
         let generation = match self.generation().await {
             Ok(generation) => generation,
             Err(error) => return Lookup::Unavailable(error),

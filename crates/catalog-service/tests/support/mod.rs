@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use catalog_service::config::{PORT_VARIABLE, PostgresConfig};
+use catalog_service::config::{METRICS_PORT_VARIABLE, PORT_VARIABLE, PostgresConfig};
 use catalog_service::db;
 use catalog_service::domain::{
     Catalog, CatalogId, CatalogStatus, CatalogUpdate, NewCatalog, Page, Search, StatusFilter,
@@ -43,7 +43,7 @@ impl Service {
         Self(service_testing::Service::spawn(
             env!("CARGO_BIN_EXE_catalog-service"),
             PORT_VARIABLE,
-            extra,
+            &with_metrics_port(extra),
         ))
     }
 
@@ -52,7 +52,7 @@ impl Service {
         Self(service_testing::Service::start(
             env!("CARGO_BIN_EXE_catalog-service"),
             PORT_VARIABLE,
-            extra,
+            &with_metrics_port(extra),
         ))
     }
 }
@@ -83,7 +83,10 @@ pub async fn store(postgres: &Postgres) -> PgCatalogs {
     };
     let pool = db::connect(&config).await.unwrap();
     db::migrate(&pool).await.unwrap();
-    PgCatalogs::new(pool)
+    PgCatalogs::new(
+        pool,
+        &telemetry::metrics::Metrics::new("catalog-service-test"),
+    )
 }
 
 /// An in-memory `catalog` table (Postgres's order: newest first, ties by
@@ -225,4 +228,16 @@ pub fn log_lines(buffer: &LogBuffer) -> Vec<Value> {
     text.lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+/// `extra`, with a fresh metrics port unless it names one.
+fn with_metrics_port<'a>(extra: &[(&'a str, String)]) -> Vec<(&'a str, String)> {
+    let mut env = extra.to_vec();
+    if !extra.iter().any(|(key, _)| *key == METRICS_PORT_VARIABLE) {
+        env.push((
+            METRICS_PORT_VARIABLE,
+            service_testing::free_port().to_string(),
+        ));
+    }
+    env
 }

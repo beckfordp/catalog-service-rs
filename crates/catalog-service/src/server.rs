@@ -6,7 +6,6 @@
 
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
@@ -16,7 +15,9 @@ use service_basics::edge::edge;
 use service_basics::health::{self, Readiness};
 use service_basics::text_error::{self, TextError, method_not_allowed};
 use telemetry::logging::Logger;
-use tokio::net::TcpListener;
+use telemetry::metrics::Metrics;
+use telemetry::serve::observed;
+use telemetry::tracing::SdkTracer;
 
 use crate::cache::ListCache;
 use crate::domain::OperatorAuth;
@@ -37,6 +38,10 @@ pub struct AppState<S> {
     pub logger: Logger,
     /// The dev operator token writes need.
     pub auth: OperatorAuth,
+    /// The service's instruments (served on the metrics port).
+    pub metrics: Metrics,
+    /// Spans each request (so its log lines carry `trace_id` and `span_id`).
+    pub tracer: SdkTracer,
 }
 
 /// Ready when Postgres answers a ping within 2 s; Redis is not checked.
@@ -50,8 +55,9 @@ impl<S: Catalogs> Readiness for AppState<S> {
 /// allowing `Authorization` (the operator token, ADM-16) and exposing
 /// `X-Total-Count` (`Cors.scala`).
 pub fn app<S: Catalogs>(state: AppState<S>) -> Router {
+    let (tracer, metrics) = (state.tracer.clone(), state.metrics.clone());
     edge(
-        routes(state),
+        observed(routes(state), tracer, &metrics),
         CorsPolicy::exposing("X-Total-Count").allowing(&["Content-Type", "Authorization"]),
     )
 }
@@ -82,17 +88,17 @@ async fn not_found() -> (Unrouted, TextError) {
     (Unrouted, text_error::not_found().await)
 }
 
-/// Serves the API on `0.0.0.0:<port>` until `shutdown` completes.
+/// Serves the API on `0.0.0.0:<port>` and the scrape on
+/// `0.0.0.0:<metrics_port>` until `shutdown` completes.
 ///
 /// # Errors
-/// When the port can't be bound or serving fails.
+/// When a port can't be bound or serving fails.
 pub async fn run<S: Catalogs>(
     port: u16,
+    metrics_port: u16,
     state: AppState<S>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await?;
-    axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown)
-        .await
+    let metrics = state.metrics.clone();
+    telemetry::serve::run(app(state), port, metrics, metrics_port, shutdown).await
 }

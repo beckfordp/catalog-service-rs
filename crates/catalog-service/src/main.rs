@@ -14,6 +14,7 @@ use service_basics::{environment, runtime, shutdown};
 use std::process::ExitCode;
 use std::sync::Arc;
 use telemetry::logging::Logger;
+use telemetry::metrics::Metrics;
 use telemetry::tracing::{SdkTracer, Tracing};
 
 fn main() -> ExitCode {
@@ -69,10 +70,12 @@ async fn serve(config: &Config, tracer: SdkTracer) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let logger = Logger::stdout(&config.service_name);
+    let (port, metrics_port) = (config.port.to_string(), config.metrics_port.to_string());
     logger.info(
-        &[("port", &config.port.to_string())],
+        &[("port", &port), ("metrics_port", &metrics_port)],
         "catalog-service starting",
     );
+    let metrics = Metrics::new(&config.service_name);
     let cache = match Cache::new(&config.redis_uri, cache::TIMEOUT) {
         Ok(cache) => Arc::new(cache),
         Err(error) => {
@@ -81,14 +84,20 @@ async fn serve(config: &Config, tracer: SdkTracer) -> ExitCode {
         }
     };
     let state = AppState {
-        store: PgCatalogs::new(pool),
-        cache: ListCache::new(cache, config.list_ttl),
+        store: PgCatalogs::new(pool, &metrics),
+        cache: ListCache::new(cache, config.list_ttl, &metrics),
         logger: logger.clone(),
         auth: OperatorAuth::new(&config.operator_token, &config.operator_id),
+        metrics,
+        tracer,
     };
-    // No spans of its own: kept alive for the provider's lifetime.
-    let _tracer = tracer;
-    match server::run(config.port, state, shutdown::signal(SERVICE)).await {
+    let served = server::run(
+        config.port,
+        config.metrics_port,
+        state,
+        shutdown::signal(SERVICE),
+    );
+    match served.await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             logger.error(&[("error", &error.to_string())], "HTTP server failed");
